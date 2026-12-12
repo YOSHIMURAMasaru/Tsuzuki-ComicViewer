@@ -1,0 +1,5 @@
+module ArchiveBridge {
+    header "ArchiveBridge.h"
+    link "archive"
+    export *
+}

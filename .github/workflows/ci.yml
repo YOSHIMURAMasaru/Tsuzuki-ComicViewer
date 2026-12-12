@@ -1,0 +1,19 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Environment
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          swiftc --version
+          xcode-select -p
+      - run: ./scripts/test.sh
+      - run: ./scripts/build-app.sh
+      - run: codesign --verify --deep --strict dist/Tsuzuki.app
