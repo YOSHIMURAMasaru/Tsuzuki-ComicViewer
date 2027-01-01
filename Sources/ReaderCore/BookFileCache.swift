@@ -23,11 +23,11 @@ public final class BookFileCache: @unchecked Sendable {
         let version: Version
     }
 
+    private static let maximumCachedBytes = 512 * 1024 * 1024
     private static let versionKeys: Set<URLResourceKey> = [
         .isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .creationDateKey
     ]
     private let queue = DispatchQueue(label: "local.tsuzuki.book-cache", qos: .userInitiated)
-    private let limit = 512 * 1024 * 1024
     // All mutable state is confined to queue.
     private var entries: [Entry] = []
     private var folder: URL?
@@ -61,7 +61,7 @@ public final class BookFileCache: @unchecked Sendable {
         let source = URL(fileURLWithPath: original.path)
         guard try source.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal == false,
               let version = Version(try source.resourceValues(forKeys: Self.versionKeys)),
-              version.size <= limit else { return nil }
+              version.size <= Self.maximumCachedBytes else { return nil }
 
         if let index = entries.firstIndex(where: { $0.source == source && $0.version == version }) {
             let entry = entries.remove(at: index)
@@ -73,8 +73,8 @@ public final class BookFileCache: @unchecked Sendable {
 
         let protectedSize = entries.filter { protectedCopies.contains($0.copy) }
             .reduce(0) { $0 + $1.version.size }
-        guard protectedSize + version.size <= limit, let folder = try cacheFolder() else { return nil }
-        while entries.reduce(version.size, { $0 + $1.version.size }) > limit {
+        guard protectedSize + version.size <= Self.maximumCachedBytes, let folder = try cacheFolder() else { return nil }
+        while entries.reduce(version.size, { $0 + $1.version.size }) > Self.maximumCachedBytes {
             guard !cancelled.withLock({ $0 }), let victim = entries.firstIndex(where: { !protectedCopies.contains($0.copy) }) else { return nil }
             let copy = entries[victim].copy
             if FileManager.default.fileExists(atPath: copy.path) { try FileManager.default.removeItem(at: copy) }
