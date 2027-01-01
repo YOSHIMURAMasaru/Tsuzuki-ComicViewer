@@ -21,6 +21,8 @@ public enum ReaderError: LocalizedError {
 }
 
 public enum ComicArchive {
+    private static let maximumReadAheadBooks = 3
+
     public static func load(_ url: URL) throws -> [ComicPage] {
         guard let reader = archive_read_new() else { throw ReaderError.invalidArchive("メモリを確保できません。") }
         defer { archive_read_free(reader) }
@@ -80,6 +82,24 @@ public enum ComicArchive {
             candidates.remove(at: index)
         }
         return nil
+    }
+
+    public static func readAhead(after current: URL, in files: [URL], random: Bool,
+                                 keeping reserved: [URL] = []) -> [URL] {
+        if !random {
+            guard let next = next(after: current, in: files), let index = files.firstIndex(of: next) else {
+                return []
+            }
+            return Array(files[index...].prefix(maximumReadAheadBooks))
+        }
+
+        var planned = reserved.filter { $0 != current && files.contains($0) }
+        var candidates = files.filter { $0 != current && !planned.contains($0) }
+        while planned.count < maximumReadAheadBooks, let next = self.random(excluding: current, in: candidates) {
+            planned.append(next)
+            candidates.removeAll { $0 == next }
+        }
+        return planned
     }
 
     public static func previous(before current: URL, in files: [URL]) -> URL? {

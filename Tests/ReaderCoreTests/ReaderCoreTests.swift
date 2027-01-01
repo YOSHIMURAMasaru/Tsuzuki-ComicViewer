@@ -39,6 +39,27 @@ struct ReaderCoreTests {
         expectEqual(try Data(contentsOf: destination), original)
     }
 
+    func testReadAheadPlan() {
+        let books = (1...5).map { URL(fileURLWithPath: "/fixture/\($0).zip") }
+        expectEqual(ComicArchive.readAhead(after: books[0], in: books, random: false),
+                    Array(books[1...3]))
+        expectEqual(ComicArchive.readAhead(after: books[3], in: books, random: false), [books[4]])
+        expectTrue(ComicArchive.readAhead(after: books[4], in: books, random: false).isEmpty)
+
+        let random = ComicArchive.readAhead(after: books[0], in: books, random: true)
+        expectEqual(random.count, 3)
+        expectEqual(Set(random).count, 3)
+        expectTrue(!random.contains(books[0]))
+        guard let current = random.first else { return }
+        let remaining = Array(random.dropFirst())
+        let advanced = ComicArchive.readAhead(after: current, in: books, random: true, keeping: remaining)
+        expectEqual(Array(advanced.prefix(remaining.count)), remaining)
+        let surviving = books.filter { $0 != remaining.first }
+        let updated = ComicArchive.readAhead(after: current, in: surviving, random: true, keeping: remaining)
+        expectTrue(updated.allSatisfy { surviving.contains($0) && $0 != current })
+        expectTrue(ComicArchive.readAhead(after: current, in: [current], random: true).isEmpty)
+    }
+
     func testDirectoryCacheTracksChanges() async throws {
         let folder = try temporaryDirectory().resolvingSymlinksInPath().standardizedFileURL
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -565,6 +586,7 @@ func expectThrows<T>(_ body: @autoclosure () throws -> T, check: (Error) -> Void
 @main struct RunChecks {
     @MainActor static func main() async throws {
         let tests = ReaderCoreTests()
+        tests.testReadAheadPlan()
         try await tests.testDirectoryCacheTracksChanges()
         tests.testRandomBooksWithoutHistory()
         tests.testVerticalPageStepsAndPhoneWidth()
@@ -584,6 +606,6 @@ func expectThrows<T>(_ body: @autoclosure () throws -> T, check: (Error) -> Void
         try await tests.testPDFErrorsAndSinglePage()
         try await tests.testZIPAndPDFShareReadingFlow()
         try tests.testFinishedBookMovePreservesBothFilesOnCollision()
-        print("PASS: 19 reader checks (vertical reading, cover modes, ZIP/PDF loading, rendering, rotation/crop, mixed navigation, spreads, read-folder moves, errors)")
+        print("PASS: 20 reader checks (vertical reading, cover modes, ZIP/PDF loading, rendering, rotation/crop, mixed navigation, read-ahead, spreads, read-folder moves, errors)")
     }
 }
