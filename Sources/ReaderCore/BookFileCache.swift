@@ -40,12 +40,12 @@ public final class BookFileCache: @unchecked Sendable {
     }
 
     /// Returns the original URL for local books and whenever caching is unavailable.
-    public func readingURL(for original: URL, keeping displayedCopy: URL?) async -> URL {
+    public func readingURL(for original: URL, keeping protectedCopies: Set<URL>) async -> URL {
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 queue.async {
-                    let copy = try? self.cachedCopy(of: original, keeping: displayedCopy, cancelled: cancelled)
+                    let copy = try? self.cachedCopy(of: original, keeping: protectedCopies, cancelled: cancelled)
                     continuation.resume(returning: copy ?? original)
                 }
             }
@@ -54,7 +54,7 @@ public final class BookFileCache: @unchecked Sendable {
         }
     }
 
-    private func cachedCopy(of original: URL, keeping displayedCopy: URL?,
+    private func cachedCopy(of original: URL, keeping protectedCopies: Set<URL>,
                             cancelled: OSAllocatedUnfairLock<Bool>) throws -> URL? {
         guard !cancelled.withLock({ $0 }) else { return nil }
         // A fresh file URL avoids reusing resource values from a directory listing.
@@ -71,9 +71,11 @@ public final class BookFileCache: @unchecked Sendable {
             }
         }
 
-        guard let folder = try cacheFolder() else { return nil }
+        let protectedSize = entries.filter { protectedCopies.contains($0.copy) }
+            .reduce(0) { $0 + $1.version.size }
+        guard protectedSize + version.size <= limit, let folder = try cacheFolder() else { return nil }
         while entries.reduce(version.size, { $0 + $1.version.size }) > limit {
-            guard let victim = entries.firstIndex(where: { $0.copy != displayedCopy }) else { return nil }
+            guard !cancelled.withLock({ $0 }), let victim = entries.firstIndex(where: { !protectedCopies.contains($0.copy) }) else { return nil }
             let copy = entries[victim].copy
             if FileManager.default.fileExists(atPath: copy.path) { try FileManager.default.removeItem(at: copy) }
             entries.remove(at: victim)

@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var displayedCopy: URL?
     private var readAhead: Task<Void, Never>?
     private var readAheadTarget: URL?
-    private var reservedRandomBook: URL?
+    private var randomQueue: [URL] = []
     var randomReading = false
     var separateCover = true
     var coverModeAnchor: Int?
@@ -140,7 +140,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func toggleRandomReading() {
         guard !busy else { return }
         randomReading.toggle()
-        prepareNextBook()
+        randomQueue.removeAll()
+        prepareNextBooks()
         updateTitle()
     }
     @objc func nextBook() { navigateBook(forward: true) }
@@ -180,12 +181,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         setTitle("読み込み中 — \(url.lastPathComponent)")
         Task {
             do {
-                let readingURL = await fileCache.readingURL(for: url, keeping: displayedCopy)
+                let readingURL = await fileCache.readingURL(for: url, keeping: displayedCopy.map { [$0] } ?? [])
                 let loaded = try await ComicBook.load(readingURL)
                 loaded.setSeparateCover(separateCover)
                 let newPosition = atEnd ? SpreadPosition(lastSpreadIn: loaded.layout) : SpreadPosition()
                 // Prepare the visible images before replacing the current book, so a failure preserves it.
                 let images = try newPosition.indices(in: loaded.layout).map { try loaded.image(at: $0) }
+                if randomQueue.first == url {
+                    randomQueue.removeFirst()
+                } else {
+                    randomQueue.removeAll()
+                }
                 current = url
                 displayedCopy = readingURL == url ? nil : readingURL
                 book = loaded
@@ -193,7 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 coverModeAnchor = nil
                 canvas.images = images
                 if atEnd { canvas.scrollToEnd() }
-                prepareNextBook()
+                prepareNextBooks()
                 updateTitle()
                 if presentation.didOpen(isFullScreen: window.styleMask.contains(.fullScreen)) { window.toggleFullScreen(nil) }
             } catch { showError(error) }
@@ -201,29 +207,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             updateTitle()
         }
     }
-    private func prepareNextBook() {
+    private func prepareNextBooks() {
         readAhead?.cancel()
-        reservedRandomBook = nil
         readAheadTarget = nil
         guard let current else { return }
         readAhead = Task {
             guard let files = try? await directory.siblings(of: current), !Task.isCancelled else { return }
-            let next: URL?
-            if randomReading {
-                next = ComicArchive.random(excluding: current, in: files)
-                reservedRandomBook = next
-            } else {
-                next = ComicArchive.next(after: current, in: files)
-            }
-            if let next {
+            let nextBooks = ComicArchive.readAhead(after: current, in: files, random: randomReading,
+                                                    keeping: randomQueue)
+            if randomReading { randomQueue = nextBooks }
+            var protectedCopies: Set<URL> = displayedCopy.map { [$0] } ?? []
+            for next in nextBooks {
+                // Foreground opens can cancel a later copy, or join the copy of their target.
+                guard !Task.isCancelled, !busy else { break }
                 readAheadTarget = next
-                _ = await fileCache.readingURL(for: next, keeping: displayedCopy)
+                let copy = await fileCache.readingURL(for: next, keeping: protectedCopies)
+                guard copy != next else { break }
+                protectedCopies.insert(copy)
             }
+            if !Task.isCancelled { readAheadTarget = nil }
         }
     }
 
     private func nextRandomBook(from current: URL, in files: [URL]) -> URL? {
-        if let reservedRandomBook, files.contains(reservedRandomBook) { return reservedRandomBook }
+        if let next = randomQueue.first(where: { files.contains($0) }) { return next }
         return ComicArchive.random(excluding: current, in: files)
     }
 
@@ -332,7 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     movedMessage = "本をゴミ箱へ移しました。"
                 }
                 readAhead?.cancel()
-                reservedRandomBook = nil
+                randomQueue.removeAll()
                 displayedCopy = nil
                 directory.invalidate()
                 self.current = nil

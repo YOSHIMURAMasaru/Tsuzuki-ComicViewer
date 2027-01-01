@@ -82,6 +82,25 @@ public enum ComicArchive {
         return nil
     }
 
+    public static func readAhead(after current: URL, in files: [URL], random: Bool,
+                                 keeping reserved: [URL] = []) -> [URL] {
+        let count = 3
+        if !random {
+            guard let next = next(after: current, in: files), let index = files.firstIndex(of: next) else {
+                return []
+            }
+            return Array(files[index...].prefix(count))
+        }
+
+        var planned = reserved.filter { $0 != current && files.contains($0) }
+        var candidates = files.filter { $0 != current && !planned.contains($0) }
+        while planned.count < count, let next = self.random(excluding: current, in: candidates) {
+            planned.append(next)
+            candidates.removeAll { $0 == next }
+        }
+        return planned
+    }
+
     public static func previous(before current: URL, in files: [URL]) -> URL? {
         let resolved = current.resolvingSymlinksInPath().standardizedFileURL
         guard let index = (files.firstIndex(of: current) ?? files.firstIndex(of: current.standardizedFileURL) ?? files.firstIndex(of: resolved) ?? files.firstIndex(where: { $0.resolvingSymlinksInPath().standardizedFileURL == resolved })), index > 0 else { return nil }
